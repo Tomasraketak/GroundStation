@@ -45,7 +45,7 @@ Bitové masky viz `firmware/common/zenith_link.h` (`ZL_TF_*`, `ZL_HL_*`, `ZL_RMP
 | NAME | ZENITH | ARIADNA |
 |---|---|---|
 | `NOP` (`PING`) | ping | ping / synchronizace času |
-| `PREPARE` (`PREP`) | launch soon | `LAUNCH_SOON` (pad reference, rampa PREPARE) |
+| `PREPARE` (`PREP`) `[ch]` | launch soon | `LAUNCH_SOON` (pad reference, rampa PREPARE); Ariadna: `ch` 1–3 = kanál rozbušky rampy v `target` (raketa fw ≥ 3.36), 0/bez = raketa ponechá svůj |
 | `COUNTDOWN <s>` (`CD`) | 10–3600 s od přijetí raketou | 5–3600 s, **T-0 pevně od zařazení**; `arg2` = rozbuška rampy 1–3 |
 | `ABORT` | ✓ (2× v okně) | ✓ (2× v okně, i v posledním okně T-1 s) |
 | `SAFE` (`DISARM`) | zpět do IDLE | `DISARM` – zrušení přípravy |
@@ -67,3 +67,7 @@ jiným příkazem.
 * **ARIADNA:** příkazy starého Daidalos `ground_visualizer.py` (`T:1`, `T:0`, `UTC:<ms>`,
   `CMD:PING|PREP|ABORT|PADREF|DISARM|REBOOT[:t]|CD:<s>[:ch]`) stanici přepnou na ARIADNA a zapnou
   binární rámce `ARIADNA_PKT_TELEMETRY` / `ARIADNA_PKT_GS_SYNC`, které starý visualizer čte.
+
+> **Pořadové číslo uplinku** začíná po zapnutí stanice na náhodné hodnotě (fw stanice od auditu 2026-12): raketa zahazuje příkaz se stejným `seq` jako poslední zpracovaný (tak pozná opakovanou kopii) a potvrdí ho starým výsledkem — stanice, která po restartu počítala znovu od 1, tak mohla dostat „ACK“ na příkaz, který se nikdy neprovedl. Ariadna fw ≥ 3.36 navíc porovnává i příkaz a cíl.
+
+> **Odpočet Ariadny vyžaduje ARMED** (raketa fw ≥ 3.36): jinak `ACK` s kódem 3 (špatný stav). GUI ukazuje kontrolu „ARM / RBF“ jako NO-GO, dokud raketa není zastrčená.

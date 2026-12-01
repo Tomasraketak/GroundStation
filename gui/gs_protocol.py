@@ -165,6 +165,9 @@ class RocketLink:
     def countdown_cmd(self, seconds: int, channel: int = 1) -> str:
         return f"COUNTDOWN {seconds}"
 
+    def prepare_cmd(self, channel: int = 1) -> str:
+        return "PREPARE"
+
     def ack_text(self, rc: int) -> str:
         return UL_RC[rc] if 0 <= rc < len(UL_RC) else str(rc)
 
@@ -427,6 +430,11 @@ class AriadnaLink(RocketLink):
     def countdown_cmd(self, seconds, channel=1):
         return f"COUNTDOWN {seconds} {channel}"
 
+    def prepare_cmd(self, channel=1):
+        # rocket fw >= 3.36 hands the channel to the rampa from PREPARE on, so the
+        # rampa checks continuity on the igniter that will actually fire
+        return f"PREPARE {channel}"
+
     def feed(self, tag, p, now):
         if tag == "$AT" and len(p) >= len(self.AT_FIELDS) + 1:
             self.t = {k: p[i + 1] for i, k in enumerate(self.AT_FIELDS)}
@@ -502,7 +510,10 @@ class AriadnaLink(RocketLink):
             Check("UWB", "bad" if uwb_lvl == "idle" else uwb_lvl, f"{uwb_n} / 4 kotvy · {fix}"),
             Check("Pyro C1 · přistávací motor", *p1),
             Check("Pyro C2 · záložní zapalovač", *p2),
-            Check("ARM / RBF", "info", f"ARM {'ANO' if flags & 1 else 'ne'} · RBF {'venku' if flags & 2 else 'zasunut'}"),
+            # ARMED is required for launch (rocket fw >= 3.36 refuses a countdown without it):
+            # an unarmed Ariadna stays in IDLE and would fly with no guidance and no landing burn.
+            Check("ARM / RBF", "ok" if flags & 1 else "bad",
+                  f"ARM {'ANO' if flags & 1 else 'NE – vytáhni RBF'} · RBF {'venku' if flags & 2 else 'zasunut'}"),
             Check("Svislost na rampě", tilt_lvl, f"{s.tilt:.1f}° · směr {s.tilt_az:.0f}°"),
             Check("Rampa", "ok" if s.rampa_ready else s.rampa_level if s.rampa_level not in ("idle",) else "warn",
                   s.rampa_text),
@@ -559,7 +570,8 @@ class AriadnaLink(RocketLink):
         else:
             cont = "".join(str(i + 1) if rf & (2 << i) else "-" for i in range(3))
             faults = bits(flt, RAMPA_FAULTS)
-            s.rampa_ready = rs == 2 and bool(rf & 1) and bool(rf & 2) and not flt
+            # READY already means: key on, no fault, continuity on the channel the rocket named
+            s.rampa_ready = rs == 2 and bool(rf & 1) and not flt
             s.rampa_text = (f"{RAMPA_STATES[rs] if rs < len(RAMPA_STATES) else rs} · klíč {'OK' if rf & 1 else 'VYP'}"
                             f" · C {cont} · {to_int(y['rampa_vbat_mv']) / 1000:.2f} V"
                             + (" · ODPOJENO" if sf & 0x04 else "") + (" · chyby: " + ", ".join(faults) if faults else ""))

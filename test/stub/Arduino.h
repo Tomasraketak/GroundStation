@@ -22,6 +22,9 @@ static inline uint32_t millis(void) { return g_now; }
 static inline void delay(uint32_t) {}
 static inline void pinMode(int, int) {}
 static inline int digitalRead(int p) { return g_pin[p & 31]; }
+// arduino-pico's rp2040.hwrand32(): 0 here, so the uplink seq starts at 1 in the tests.
+struct RP2040Stub { uint32_t hwrand32() { return 0; } };
+static RP2040Stub rp2040;
 
 class Print {
 public:

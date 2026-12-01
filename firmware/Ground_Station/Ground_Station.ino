@@ -68,7 +68,13 @@
 #include "zenith_link.h"
 #include "ariadna_link.h"
 
-#define GS_FW_VERSION  200          // 2.00: one firmware, Zenith + Ariadna
+// The Arduino IDE / arduino-cli writes a prototype for every function in this
+// file and puts them all above the FIRST function (ariadna_cmd(), below). The
+// OLED functions take `const Disp &`, defined much further down, so without
+// this forward declaration the build failed with "'Disp' does not name a type".
+struct Disp;
+
+#define GS_FW_VERSION  201          // 2.01: random uplink seq start, Ariadna PREPARE [ch]; 2.00: one firmware, Zenith + Ariadna
 
 // The two radio set-ups may only differ in the sync word. If either header
 // changes its modulation the station must learn it, so stop the build.
@@ -466,6 +472,11 @@ static void handle_cmd(const char *name, const char *a2, const char *a3, uint32_
             const int ch = a3 ? atoi(a3) : 1;
             queue_cmd((uint8_t)c, arg, ZL_UL_DEST_ROCKET, now);
             s_ul.arg = (ch >= 1 && ch <= 3) ? ch : 1;      // rampa igniter channel
+        } else if (c == ZL_UL_PREPARE) {
+            // PREPARE [ch]: the rampa igniter channel goes to the rocket in
+            // `target` (Ariadna fw >= 3.36), so the rampa checks continuity on
+            // the channel that will fire from PREPARE on. 0 = rocket keeps its own.
+            queue_cmd((uint8_t)c, (arg >= 1 && arg <= 3) ? arg : 0, ZL_UL_DEST_ROCKET, now);
         } else {
             if (c == ZL_UL_REBOOT && (arg < 0 || arg > 2)) arg = 0;   // 0 all, 1 position, 2 navigation
             queue_cmd((uint8_t)c, c == ZL_UL_REBOOT ? arg : 0, ZL_UL_DEST_ROCKET, now);
@@ -683,6 +694,12 @@ void setup()
     LoRa.setPins(LORA_CS, LORA_RST, LORA_DIO0);
     s_lora_ok = LoRa.begin(ZL_LORA_FREQ_HZ);
     radio_config();
+    // Start the uplink sequence at a random point. Both rockets drop a command
+    // whose seq repeats the last one they handled (that is how a retry copy is
+    // recognised) and acknowledge it with the OLD result: a station that
+    // restarted and counted from 1 again could see its first command "ACKed"
+    // without it ever being executed.
+    s_seq = (uint8_t)(rp2040.hwrand32() & 0xFFu);
     if (!s_lora_ok) out("#ERR LoRa init failed");
     s_ready = true;
     watchdog_enable(2000, true);

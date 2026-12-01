@@ -1,0 +1,37 @@
+# Compiles the station firmware with arduino-cli and the arduino-pico core - the
+# same toolchain and .ino preprocessing as the Arduino IDE - and runs the host
+# tests. Added after an audit found that the sketch did not build in the IDE
+# ("'Disp' does not name a type": the IDE's generated prototypes) while the
+# g++ host test was green.
+name: Arduino build + tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Cache the arduino-pico core
+        uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino-pico-${{ runner.os }}-v1
+      - name: Core and libraries
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls \
+            https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+          arduino-cli core update-index
+          arduino-cli core install rp2040:rp2040
+          arduino-cli lib install "LoRa" "Adafruit SSD1306" "Adafruit GFX Library"
+      - name: Compile (Pico 2 W and Pico 2)
+        run: |
+          arduino-cli compile --warnings all -b rp2040:rp2040:rpipico2w firmware/Ground_Station
+          arduino-cli compile --warnings all -b rp2040:rp2040:rpipico2 firmware/Ground_Station
+      - name: Host tests
+        run: make -C test
