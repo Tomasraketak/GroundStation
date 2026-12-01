@@ -1,5 +1,7 @@
 # Pozemní stanice – Zenith (Sapphire) + Ariadna (Daidalos)
 
+> 📘 **Polní manuál** (Ariadna + pozemní stanice + rampa NADIR, PDF): [Daidalos_Landing_Rocket_Code/docs/polni_manual](https://github.com/Tomasraketak/Daidalos_Landing_Rocket_Code/blob/main/docs/polni_manual/Daidalos_polni_manual.pdf)
+
 Jeden firmware pozemní stanice a jedno GUI pro obě rakety. Raketa se volí **v GUI tlačítkem
 nahoře** (`ZENITH · Sapphire` / `ARIADNA · Daidalos`) – stanice se okamžitě přeladí a volbu si
 pamatuje. Bez změny kódu, bez přeflashování.

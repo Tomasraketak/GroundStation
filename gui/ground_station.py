@@ -624,7 +624,8 @@ class GroundStation(QtWidgets.QMainWindow):
         q = ("Přepnout raketu do přípravy ke startu?\n\n• raketa si změří rampu (tlak, GPS, vyrovnání)\n"
              "• rampa zkontroluje klíč, rozbušku a baterii")
         if QtWidgets.QMessageBox.question(self, "PŘÍPRAVA", q) == QtWidgets.QMessageBox.StandardButton.Yes:
-            self.cmd("PREPARE")
+            ch = int(self.ch_cb.currentText()) if self.link.PYRO_CHANNEL_SELECT else 1
+            self.cmd(self.link.prepare_cmd(ch))
 
     def send_launch(self):
         n = self.cd_spin.value()

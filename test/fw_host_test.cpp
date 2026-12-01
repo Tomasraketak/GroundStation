@@ -120,7 +120,7 @@ static void t_boot_and_mode()
     CHECK(LoRa.sync_word == ZL_LORA_SYNCWORD, "Zenith sync word 0x%X", LoRa.sync_word);
     usb("HELLO"); step(2);
     auto v = lines();
-    CHECK(find(v, "$ID,") == "$ID,Ground Station,2.00,ZENITH", "ID line '%s'", find(v, "$ID,").c_str());
+    CHECK(find(v, "$ID,") == "$ID,Ground Station,2.01,ZENITH", "ID line '%s'", find(v, "$ID,").c_str());
     CHECK(has(v, "$MODE,ZENITH"), "MODE line");
 
     usb("MODE ARIADNA"); step(2);
@@ -291,6 +291,25 @@ static void t_ariadna_uplink()
     air(&s, sizeof s); step(2);
     v = lines();
     CHECK(last(v, "$U,").find(",COUNTDOWN,0,ACK,1,1") != std::string::npos, "ACK reported: %s", last(v, "$U,").c_str());
+
+    // PREPARE <ch>: the rampa igniter channel travels in `target` (rocket fw >= 3.36)
+    reset_tx(); lines();
+    s = async(5000);
+    air(&s, sizeof s);
+    const uint32_t rx2 = g_now + 1;
+    step(1);
+    usb("CMD PREPARE 3"); step(1);
+    step(rx2 - air28 + 5000 + 400 - g_now);
+    CHECK(LoRa.tx.size() == 1, "one PREPARE copy (%zu)", LoRa.tx.size());
+    if (LoRa.tx.size() >= 1) {
+        ariadna_lora_uplink_t u;
+        memcpy(&u, LoRa.tx[0].b.data(), sizeof u);
+        CHECK(u.cmd == ARIADNA_UL_LAUNCH_SOON && u.token == ARIADNA_UL_TOK_PREP && u.target == 3,
+              "PREPARE carries rampa channel (cmd %u tok %04X ch %u)", u.cmd, u.token, u.target);
+    }
+    s = async(9000, s_ul.seq, ARIADNA_ULRC_OK);
+    air(&s, sizeof s); step(2);
+    lines();
 }
 
 static void t_ariadna_final_window()
