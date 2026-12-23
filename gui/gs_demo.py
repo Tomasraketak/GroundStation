@@ -33,6 +33,7 @@ class DemoStation(QtCore.QObject):
 
     # ------------------------------------------------------------------ station side
     def _reset_rocket(self):
+        self.aborted = False
         self.state = 1
         self.t_launch = None
         self.cd_t0 = None
@@ -99,7 +100,11 @@ class DemoStation(QtCore.QObject):
         flying = self.t_launch is not None and self.state not in ((8, 9) if z else (7, 8, 9))
         if name == "ABORT":
             if self.state in ((2, 3) if z else (1, 2)) or self.cd_t0 is not None:
-                self.state, self.cd_t0, self.launch_soon = 9, None, False
+                self.cd_t0, self.launch_soon = None, False
+                if z:
+                    self.state = 9
+                else:
+                    self.aborted = self.state == 2      # Ariadna: a latched flag, still ARMED
                 return 6
             return 2 if flying else 3
         if flying:
@@ -111,7 +116,7 @@ class DemoStation(QtCore.QObject):
                 return 1
             return 3
         if name == "COUNTDOWN":
-            if self.state != 2:
+            if self.state != 2 or self.aborted:
                 return 7 if z else 3
             self.cd_t0 = t + float(a0)
             self.channel = int(args[1]) if len(args) > 1 else 1
@@ -119,7 +124,7 @@ class DemoStation(QtCore.QObject):
                 self.state = 3
             return 1
         if name == "SAFE":
-            self.state, self.cd_t0, self.launch_soon = 1, None, False
+            self.state, self.cd_t0, self.launch_soon, self.aborted = 1, None, False, False
             return 1
         if name == "MAINALT":
             self.main_alt = int(float(a0))
@@ -222,8 +227,8 @@ class DemoStation(QtCore.QObject):
             rs = 3 if self.cd_t0 is not None else 2 if self.launch_soon else 1
             if self.t_launch is not None:
                 rs = 5
-            rf = 0x83 if rs in (2, 3) else 0x03
-            sf = 0x20 | (0x08 if self.launch_soon else 0) | (0x10 if self.cd_t0 is not None else 0) | (0x02 if final else 0)
+            rf = 0x87 if rs in (2, 3) else 0x07          # igniters on channels 1 and 2
+            sf = (0 if self.aborted else 0x20) | (0x08 if self.launch_soon else 0) | (0x10 if self.cd_t0 is not None else 0) | (0x02 if final else 0)
             self.line.emit(f"$AS,-58,9.5,{int(t * 1000)},-1,{nxt},300,{rem},{self.last_seq},{self.last_rc},"
                            f"{rs},{rf},0,{sf},12400")
         if t < self._next_t:
@@ -263,8 +268,8 @@ class DemoStation(QtCore.QObject):
         sg = 1 if q[0] >= 0 else -1
         qx, qy, qz = (int(sg * c * 32767) for c in q[1:])
         cont = 0x07 if phase < 4 else 0x00
-        fired = (0x05 if events & 0x20 else 0x01) if phase >= 4 else 0
-        flags = (0x03 if self.state >= 2 and self.state != 9 else 0) | (0x04 if self.state >= 3 else 0) | (0x10 if self.state == 9 else 0)
+        fired = 0x01 if phase >= 4 else 0          # the legs are a servo (fw 3.37)
+        flags = (0x03 if self.state >= 2 and self.state != 9 else 0) | (0x04 if self.state >= 3 else 0) | (0x10 if self.aborted else 0)
         lat = 49.7985411 + math.sin(tf * 0.3) * 0.00003
         lon = 16.6912772 + math.sin(tf * 0.2) * 0.00004
         vals = [-55 - int(alt / 20), "9.5", int(t * 1000), f"{lat:.7f}", f"{lon:.7f}", f"{alt:.1f}", f"{vz:.1f}",

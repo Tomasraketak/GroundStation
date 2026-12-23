@@ -96,7 +96,8 @@ QLabel#TileSub {{ color: {t['muted']}; font-size: 12px; font-weight: 700; }}
 QPushButton {{ background: {t['panel2']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 6px 12px;
               font-weight: 800; color: {t['text']}; }}
 QPushButton:hover {{ border-color: {t['info']}; }}
-QPushButton:disabled {{ color: {t['dim']}; border-color: {t['grid']}; }}
+QPushButton:disabled, QPushButton[kind="go"]:disabled, QPushButton[kind="warn"]:disabled {{
+    color: {t['dim']}; border-color: {t['grid']}; background: {t['grid']}; }}
 QPushButton:checked {{ background: {t['info']}; color: {t['info_text']}; border-color: {t['info']}; }}
 QPushButton[kind="abort"] {{ background: {t['bad']}; color: #ffffff; border: 2px solid #5c0010; font-size: 22px;
                             font-weight: 900; padding: 8px 26px; }}

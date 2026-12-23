@@ -111,6 +111,7 @@ class Snap:
     rampa_text: str = "–"
     rampa_level: str = "idle"
     rampa_ready: bool = False
+    rampa_cont: int | None = None            # Ariadna: bit n-1 = igniter channel n has continuity
     rampa_alone: bool = False       # ZENITH: the pad's own beacon, no rocket on the pogo
     win_in: float | None = None     # s to the next RX window (from the packet)
     win_final: bool = False
@@ -138,6 +139,7 @@ class RocketLink:
     STATE_CZ: dict[str, str] = {}
     LIFTOFF_STATE = -1
     ABORT_STATE = -1
+    AFTER_ABORT = "Před dalším pokusem pošli SAFE a PŘÍPRAVU."
     # (label, command, confirm question or None, kind)
     COMMANDS: list[tuple] = []
     EVENT_SPEECH: dict[str, str] = {}
@@ -385,7 +387,10 @@ class AriadnaLink(RocketLink):
     TITLE = "ARIADNA"
     SUBTITLE = "Daidalos · Ariadna V2"
     TLM_HZ = 10
-    CD_MIN, CD_MAX = 5, 3600
+    # The rocket accepts >= 5 s left on ARRIVAL and T-0 runs from the click, so
+    # up to 10 s of waiting for the RX window comes off first.
+    CD_MIN, CD_MAX = 20, 3600
+    AFTER_ABORT = "Raketa je zablokovaná, dokud nepošleš DISARM; pak znovu PŘÍPRAVA."
     PYRO_CHANNEL_SELECT = True
     STATE_NAMES = ["BOOT", "IDLE", "ARMED", "ASCENT", "APOGEE", "DESCENT", "GUIDANCE", "LANDED", "RECOVERY",
                    "ABORT", "TEST", "ERROR"]
@@ -476,10 +481,16 @@ class AriadnaLink(RocketLink):
             s.t_flight = to_int(t["t_flight"]) + (s.age if st in self.FLIGHT else 0)
         flags, health, pyro, events, uwb = (to_int(t[k]) for k in ("flags", "health", "pyro", "events", "uwb"))
         err = (flags >> 5) & 7
+        aborted, testing = bool(flags & 0x10), bool(flags & 0x08)
+        if aborted and st in self.PAD:
+            # ABORT is a latched flag on the rocket, its state stays ARMED
+            s.state_name, s.state_cz, s.state_level = "ABORT", "přerušeno ze země – pošli DISARM", "bad"
+        elif testing and st != 10:
+            s.state_name, s.state_cz, s.state_level = f"TEST · {name}", "testovací data, NE skutečný let", "warn"
         s.events, s.event_names = events, self.EVENTS
         s.armed = bool(flags & 1)
         cont, fired = pyro & 0x0F, (pyro >> 4) & 0x0F
-        names = ["C1 přistávací motor", "C2 záložní zapalovač", "C3 nohy"]
+        names = ["C1 přistávací motor", "C2 záložní zapalovač", "C3 rezerva"]
         s.pyro = [(names[i], bool(cont & (1 << i)), bool(fired & (1 << i))) for i in range(3)]
         if len(self.pad_acc) >= 20:
             s.pad_hint = (sum(a for a, _ in self.pad_acc) / len(self.pad_acc),
@@ -504,7 +515,8 @@ class AriadnaLink(RocketLink):
         p1, p2 = pyro_check(0, True), pyro_check(1, False)
         s.checks = [
             Check("Subsystémy", "bad" if failed else "ok", "chybí: " + ", ".join(failed) if failed else "všech 8 v pořádku"),
-            Check("Chyba", "bad" if err else "ok", err_txt),
+            Check("Chyba", "bad" if err or aborted else "ok",
+                  "ABORT zablokován – odblokuj příkazem DISARM" if aborted else err_txt),
             Check("Baterie", batt_lvl, f"{s.vbat:.2f} V · {curr:.1f} A (2S: < 7,0 V NO-GO)"),
             Check("GPS", gps_lvl, f"{s.sats} satelitů · HDOP {hdop:.1f}"),
             Check("UWB", "bad" if uwb_lvl == "idle" else uwb_lvl, f"{uwb_n} / 4 kotvy · {fix}"),
@@ -521,8 +533,11 @@ class AriadnaLink(RocketLink):
         bad = [c.name for c in s.checks if c.level == "bad"]
         rocket_ready = (to_int(y.get("sync_flags")) & 0x20) if y and yage < 15 else None
         if s.on_pad:
-            s.go = not bad and (rocket_ready is None or bool(rocket_ready))
-            s.go_text = "GO" if s.go else "NO-GO: " + (", ".join(bad) if bad else "raketa hlásí nepřipravena")
+            # no sync packet = nobody knows whether the rocket would take the countdown
+            s.go = not bad and bool(rocket_ready)
+            why = "ABORT – pošli DISARM" if aborted else ", ".join(bad) if bad else \
+                "chybí sync paket rakety (> 15 s)" if rocket_ready is None else "raketa hlásí nepřipravena"
+            s.go_text = "GO" if s.go else "NO-GO: " + why
         elif st == 9:
             s.go_text = "PŘERUŠENO" + (f" · {err_txt}" if err else "")
 
@@ -553,7 +568,7 @@ class AriadnaLink(RocketLink):
             ("Události letu", [(n, bool(events & (1 << i)), False) for i, n in enumerate(self.EVENTS)]),
             ("Subsystémy", [(n, bool(health & (1 << i)), False) for i, n in enumerate(self.HEALTH)]),
             ("Pyro · C = kontinuita, F = odpáleno", [("C1", bool(cont & 1), True), ("C2", bool(cont & 2), True),
-                                                     ("C3", bool(cont & 4), True), ("F1", bool(fired & 1), False),
+                                                     ("C3", bool(cont & 4), False), ("F1", bool(fired & 1), False),
                                                      ("F2", bool(fired & 2), False), ("F3", bool(fired & 4), False),
                                                      ("ARM", bool(flags & 1), False), ("RBF", bool(flags & 2), False)]),
         ]
@@ -572,6 +587,7 @@ class AriadnaLink(RocketLink):
             faults = bits(flt, RAMPA_FAULTS)
             # READY already means: key on, no fault, continuity on the channel the rocket named
             s.rampa_ready = rs == 2 and bool(rf & 1) and not flt
+            s.rampa_cont = (rf >> 1) & 7
             s.rampa_text = (f"{RAMPA_STATES[rs] if rs < len(RAMPA_STATES) else rs} · klíč {'OK' if rf & 1 else 'VYP'}"
                             f" · C {cont} · {to_int(y['rampa_vbat_mv']) / 1000:.2f} V"
                             + (" · ODPOJENO" if sf & 0x04 else "") + (" · chyby: " + ", ".join(faults) if faults else ""))
