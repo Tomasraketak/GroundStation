@@ -95,6 +95,14 @@ tlačítkem se stáhnou i pro offline použití na místě); bez něj GUI kresl�
   start odpočtu s potvrzením napsáním `START` (Ariadna i volba rozbušky rampy), příkazy dané rakety
   (Zenith: SAFE, pad ref, bzučák, kamera, výška mainu, napájení rakety z rampy, restart;
   Ariadna: DISARM, PADREF, PING, restart celé rakety / Position / Navigation).
+
+**Pojistky GUI (audit 2026-12):**
+
+* Příkaz zadaný s **odpojeným kabelem se neodešle ani neuloží** – po zasunutí kabelu nic neodejde samo.
+  Neodeslaný ABORT hlásí GUI červeně: použij tlačítko BC na stanici, SW1 nebo klíč na rampě.
+* Po ABORTu zůstává Ariadna zablokovaná; GUI ukazuje stav **ABORT** a cestu ven: `DISARM` → `PŘÍPRAVA`.
+* Bez čerstvého sync paketu rakety není GO. Data z testovacího režimu jsou označená **TEST**.
+* Odpočet Ariadny jde nastavit od **20 s**: T-0 běží od kliknutí a na RX okno se čeká až 10 s.
 * **3 · DIAGNOSTIKA** – dlaždice a kontrolky specifické pro raketu (Zenith: Mach, main, breakwire,
   pogo, kamera; Ariadna: fáze navedení, TVC, tah, UWB, události letu), signál, stav stanice,
   log událostí, poslední surový řádek.

@@ -148,8 +148,13 @@ for _l, chk in w.proc.values():
     if chk is not None:
         chk.setChecked(True)
 spin(app, 0.3)
-w.cd_spin.setValue(12)
+w.cd_spin.setValue(20)
+w.ch_cb.setCurrentText("3")
+spin(app, 0.3)
+check(not w.launch_btn.isEnabled(), "START blocked: the chosen igniter channel has no continuity")
 w.ch_cb.setCurrentText("2")
+spin(app, 0.3)
+check(w.launch_btn.isEnabled(), "START enabled on a connected channel")
 w.send_launch()
 check(wait_for(app, lambda: "POTVRZENO" in w.launch_lb.text(), 3), "countdown confirmed: " + w.launch_lb.text())
 check(wait_for(app, lambda: w.link.snapshot(time.time()).t_rem is not None, 2), "T- from the sync packet")
@@ -174,6 +179,25 @@ snap = w.link.snapshot(time.time())
 check(snap.events & 0x80 and snap.events & 0x20, "events: legs + touchdown")
 check(110 < (snap.max_alt or 0) < 130, f"apogee {snap.max_alt:.0f} m")
 check("UDÁLOST: APOGEE" in w.log.toPlainText(), "event log")
+
+# ------------------------------------------------------------- ABORT latched on the Ariadna
+print("== ARIADNA: ABORT stays latched until DISARM, nothing is queued without a cable")
+w.reader._reset_rocket()
+w.send_prepare()
+check(wait_for(app, lambda: w.link.t.get("state") == "2", 3), "ARMED again")
+w.send_abort()
+check(wait_for(app, lambda: "ABORT POTVRZEN" in w.launch_lb.text(), 3), "ABORT confirmed: " + w.launch_lb.text())
+check(wait_for(app, lambda: w.link.snapshot(time.time()).state_name == "ABORT", 2), "banner says ABORT although the state is ARMED")
+snap = w.link.snapshot(time.time())
+check(snap.go is False and "DISARM" in snap.go_text, "NO-GO names the way out: " + snap.go_text)
+w.cmd("SAFE")
+check(wait_for(app, lambda: w.link.snapshot(time.time()).state_name == "IDLE", 3), "DISARM clears it")
+rd = gs.SerialReader("NOPORT")
+check(rd.send("CMD COUNTDOWN 30 1") is False and not rd._tx, "unplugged: COUNTDOWN refused, not kept for the reconnect")
+demo, w.reader = w.reader, rd
+w.send_abort()
+check("NEODESLÁN" in w.launch_lb.text(), "unplugged ABORT is loud: " + w.launch_lb.text())
+w.reader = demo
 
 # ------------------------------------------------------------- station button
 print("== station switched by its button -> the window follows")

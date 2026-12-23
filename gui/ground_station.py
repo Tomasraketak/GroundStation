@@ -59,10 +59,24 @@ class SerialReader(QtCore.QThread):
         self._run = True
         self._tx: list[str] = []
         self._lock = QtCore.QMutex()
+        self.up = False                  # port open right now
 
-    def send(self, text: str):
+    def send(self, text: str) -> bool:
+        """Queue a line; False (and nothing queued) while the cable is out.
+
+        A command kept for later would go out by itself on reconnect - a
+        COUNTDOWN clicked with the cable unplugged must never do that.
+        """
         with QtCore.QMutexLocker(self._lock):
+            if not self.up:
+                return False
             self._tx.append(text)
+            return True
+
+    def _set_up(self, up: bool):
+        with QtCore.QMutexLocker(self._lock):
+            self.up = up
+            self._tx = []
 
     def stop(self):
         self._run = False
@@ -75,8 +89,9 @@ class SerialReader(QtCore.QThread):
         while self._run:
             ser = None
             try:
-                ser = serial.Serial(self.port, self.baud, timeout=0.05)
+                ser = serial.Serial(self.port, self.baud, timeout=0.05, write_timeout=1.0)
                 ser.dtr = True
+                self._set_up(True)
                 self.status.emit(f"připojeno {self.port}")
                 buf = b""
                 while self._run:
@@ -100,12 +115,14 @@ class SerialReader(QtCore.QThread):
                     if len(buf) > 8192:
                         buf = buf[-1024:]
             except Exception as ex:          # unplugged, busy, wrong port ...
+                self._set_up(False)
                 self.status.emit(f"odpojeno: {ex}")
                 for _ in range(20):
                     if not self._run:
                         break
                     time.sleep(0.05)
             finally:
+                self._set_up(False)
                 try:
                     if ser:
                         ser.close()
@@ -371,6 +388,7 @@ class GroundStation(QtWidgets.QMainWindow):
                 b.clicked.connect(btn[1])
                 b.setFixedWidth(110)
                 row.addWidget(b)
+                self.prep_btn = b
             pl.addLayout(row)
             self.proc[key] = (lamp, w if manual else None)
         cdrow = QtWidgets.QHBoxLayout()
@@ -594,7 +612,11 @@ class GroundStation(QtWidgets.QMainWindow):
                 self.note("NEPŘIPOJENO – příkaz nebyl odeslán")
                 self.status.showMessage("Pozemní stanice není připojená", 4000)
             return False
-        self.reader.send(text)
+        if self.reader.send(text) is False:
+            if not quiet:
+                self.note(f"KABEL STANICE ODPOJEN – neodesláno: {text}")
+                self.status.showMessage("Kabel pozemní stanice je odpojený – příkaz NEBYL odeslán", 8000)
+            return False
         return True
 
     def _utc_sync(self):
@@ -612,13 +634,29 @@ class GroundStation(QtWidgets.QMainWindow):
         if QtWidgets.QMessageBox.question(self, "Potvrdit", question) == QtWidgets.QMessageBox.StandardButton.Yes:
             self.cmd(c)
 
+    def _channel_ok(self, s) -> bool:
+        """The igniter chosen here must be one the ramp sees connected."""
+        if s.rampa_cont is None or self.ch_lb.isHidden():
+            return True
+        return bool(s.rampa_cont & (1 << (int(self.ch_cb.currentText()) - 1)))
+
     def send_abort(self):
         self.narrator.say("Abort", urgent=True)
         if self.cmd("ABORT"):
             self._launch_note = "abort"
-            self.launch_lb.setText("ABORT odeslán – čeká na RX okno")
+            self.launch_lb.setText("ABORT zařazen – raketa ho uslyší v nejbližším RX okně")
             set_level(self.launch_lb, "bad")
             self._reset_procedure()
+        else:
+            # The one command that must never fail quietly.
+            self._launch_note = "abort"
+            txt = ("ABORT NEODESLÁN – stanice není připojená! Podrž tlačítko ABORT na stanici, "
+                   "nebo přeruš start na rampě (SW1 / klíč).")
+            self.launch_lb.setText(txt)
+            set_level(self.launch_lb, "bad")
+            self.tabs.setCurrentIndex(1)
+            self.status.showMessage(txt, 20000)
+            self.narrator.say("Abort not sent", urgent=True)
 
     def send_prepare(self):
         q = ("Přepnout raketu do přípravy ke startu?\n\n• raketa si změří rampu (tlak, GPS, vyrovnání)\n"
@@ -728,7 +766,17 @@ class GroundStation(QtWidgets.QMainWindow):
             self.launch_lb.setText("⚠ Odpočet raketa nepotvrdila – zkontroluj spojení, případně ABORT")
             set_level(self.launch_lb, "bad")
         elif name == "ABORT" and what == "ACK":
-            self.narrator.say("Abort confirmed", urgent=True)
+            ok = rc == 6
+            self._launch_note = "abort"
+            self.launch_lb.setText(("✔ ABORT POTVRZEN raketou – odpočet zrušen. " + self.link.AFTER_ABORT) if ok
+                                   else f"✖ ABORT NEPŘIJAT: {self.link.ack_text(rc)}")
+            set_level(self.launch_lb, "warn" if ok else "bad")
+            self.narrator.say("Abort confirmed" if ok else "Abort rejected", urgent=True)
+        elif name == "ABORT" and what == "FAILED":
+            self._launch_note = "abort"
+            self.launch_lb.setText("⚠ ABORT raketa NEPOTVRDILA – považuj rampu za ostrou, vypni klíč rampy a opakuj ABORT")
+            set_level(self.launch_lb, "bad")
+            self.narrator.say("Abort not confirmed", urgent=True)
 
     def _on_telemetry(self, s: gp.Snap):
         L = self.link
@@ -776,7 +824,7 @@ class GroundStation(QtWidgets.QMainWindow):
         self.state_banner.setText(s.state_name)
         set_level(self.state_banner, s.state_level)
         self.state_banner.setToolTip(s.state_cz)
-        if s.t_rem is not None:
+        if s.t_rem is not None and not s.in_flight:
             self._narrate_countdown(s.t_rem)
             sign = "−" if s.t_rem >= 0 else "+"
             a = abs(s.t_rem)
@@ -921,7 +969,7 @@ class GroundStation(QtWidgets.QMainWindow):
 
     def _update_procedure(self, *_a, snap: gp.Snap | None = None):
         s = snap or self.link.snapshot(time.time())
-        auto = {"link": s.have and s.age < 2.0, "go": bool(s.go), "prep": s.prepared, "rampa": s.rampa_ready}
+        auto = {"link": s.have and s.age < 2.0, "go": bool(s.go), "prep": s.prepared, "rampa": s.rampa_ready and self._channel_ok(s)}
         if self._launch_note in ("abort", "rejected", "timeout") and any(
                 chk is not None and chk.isChecked() for _l, chk in self.proc.values()):
             self._launch_note = None
@@ -933,6 +981,10 @@ class GroundStation(QtWidgets.QMainWindow):
             set_level(lamp, "ok" if ok else "idle")
         counting = s.t_rem is not None and s.t_rem > 0
         self.launch_btn.setEnabled(all_ok and not counting and not self.station.pending)
+        self.launch_btn.setText("ODPOČET BĚŽÍ" if counting else "▶  START ODPOČTU")
+        # PREPARE again, or another igniter, makes no sense while the clock runs
+        self.prep_btn.setEnabled(not counting)
+        self.ch_cb.setEnabled(not counting)
         if self._launch_note is None:
             self.launch_lb.setText("Vše splněno – můžeš odeslat start" if all_ok else "Čeká se na splnění všech kroků")
             set_level(self.launch_lb, "okline" if all_ok else "idle")
